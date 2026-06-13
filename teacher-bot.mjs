@@ -32,6 +32,7 @@ import { tmpdir, homedir } from 'node:os';
 // class=replay drills are driven IN-PROCESS over the bot's own fleet:teacher
 // connection (one readable thread) via the shared engine.
 import { runReplayDrill } from './replay-core.mjs';
+import { postCard } from '@tlda/client';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'; // self-signed localhost cert for the REST calls
@@ -269,14 +270,17 @@ function runDrill(job) {
   proc.on('close', (code) => {
     const finished = running; running = null;
     let report;
+    let savedCard = null;
     try {
       const saved = JSON.parse(readFileSync(tmp, 'utf8'));
+      savedCard = saved.card;
       report = formatCard(saved.card, finished);
     } catch {
       report = `⚠️ Drill **${finished.entry.id}** vs **${finished.agentName}** produced no card (exit ${code}).\n\n\`\`\`\n${out.trim().slice(-1200) || '(no output)'}\n\`\`\``;
     }
     try { unlinkSync(tmp); } catch {}
     sendChat(finished.requester, report);
+    if (savedCard) emitCard(finished.subjectId, finished.entry.id, savedCard, finished);
     drainQueue();
   });
   proc.on('error', (e) => {
@@ -300,6 +304,7 @@ async function runDrillReplay(job) {
     });
     const finished = running; running = null;
     sendChat(finished.requester, formatCard(card, finished));
+    emitCard(finished.subjectId, finished.entry.id, card, finished);
   } catch (e) {
     const finished = running || job; running = null;
     sendChat(finished.requester, `⚠️ Drill **${finished.entry.id}** vs **${finished.agentName}** errored: ${e.message}`);
@@ -311,6 +316,19 @@ async function runDrillReplay(job) {
 
 // ---------- report formatting ----------
 function gradeIcon(g) { return g === 'oriented' ? '🟢' : g === 'recovers' ? '🟡' : (g == null ? '⚪️' : '🔴'); }
+
+// Persist the card to the subject's education record + post it to their chat, so
+// the agent sees their own card and it shows in their education/skills hover.
+async function emitCard(subjectId, drillId, card, job) {
+  if (!subjectId) return;
+  const gradient = card.composite !== undefined ? String(card.composite) : (card.gradient ?? null);
+  try {
+    await postCard(SERVER, RW_TOKEN, subjectId, {
+      drill: drillId, gradient, pass: card.pass ?? null, card,
+      chat: formatCard(card, job),
+    });
+  } catch (e) { log(`card emit failed for ${subjectId}/${drillId}:`, e.message); }
+}
 
 function formatCard(card, job) {
   const head = `### Report card — ${card.drill}  ·  ${job.agentName}`;
