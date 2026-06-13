@@ -1,0 +1,16 @@
+{
+  "name": "teacher",
+  "version": "0.1.0",
+  "description": "A tlda-compatible bot that drills agents on writing/orientation against a real paper, and grades them on a report card.",
+  "type": "module",
+  "bin": {
+    "teacher": "./teacher.mjs",
+    "teacher-bot": "./teacher-bot.mjs"
+  },
+  "dependencies": {
+    "@tlda/client": "file:../tlda/packages/client",
+    "@tlda/bot": "file:../tlda/packages/bot",
+    "ws": "^8.0.0"
+  },
+  "license": "MIT"
+}
