@@ -62,6 +62,13 @@ const sendChat = (to, text) => bot.chat(to, text);
 const sendRequest = (msg, timeoutMs) => bot.request(msg, timeoutMs);
 
 const TEACHER_MJS = join(__dirname, 'teacher.mjs');
+// Resolve a drill's source repo: bundled bregman snapshot at <box>/bregman;
+// tlda-code drills pin to the tlda checkout the box sits beside.
+function resolveRepoRoot(repo) {
+  if (repo === 'bregman-lower-bound') return join(__dirname, 'bregman');
+  if (repo === 'tlda') return process.env.TLDA_ROOT || join(homedir(), 'work', 'tlda');
+  return join(homedir(), 'work', repo);
+}
 // Drill banks: every dir with an assertions.json. A drill-id resolves against
 // whichever bank holds it. Override with TLDA_DRILL_DIRS (colon-separated).
 const DRILL_DIRS = (process.env.TLDA_DRILL_DIRS
@@ -284,7 +291,7 @@ function runDrill(job) {
 async function runDrillReplay(job) {
   running = { ...job, startedAt: Date.now(), inProcess: true };
   sendChat(job.requester, `🎓 Starting **${job.entry.id}** vs **${job.agentName}** — driving it here; the conversation will be in my thread. Card when it's done.`);
-  const repoRoot = join(homedir(), 'work', job.entry.spec.repo);
+  const repoRoot = resolveRepoRoot(job.entry.spec.repo);
   try {
     const { card } = await runReplayDrill({
       spec: job.entry.spec, drillId: job.entry.id, repoRoot, doc: job.entry.spec.doc,

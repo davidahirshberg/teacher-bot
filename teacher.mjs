@@ -26,13 +26,23 @@
 import { readFileSync, writeFileSync, existsSync, mkdtempSync, readdirSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join, dirname, relative } from 'node:path';
-import { tmpdir } from 'node:os';
+import { tmpdir, homedir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import WebSocket from 'ws';
 // Tier-2 staging goes through the tlda client surface (one source of truth).
 import { initDataSource } from '@tlda/client';
 // The class=replay engine is shared with the bot so there's ONE source of truth.
 import { runReplayDrill, buildReplayCard } from './replay-core.mjs';
+
+const BOX_ROOT = dirname(fileURLToPath(import.meta.url));
+// Resolve a drill's source repo. The box bundles the bregman shadow snapshot at
+// <box>/bregman; tlda-code drills pin to the tlda checkout the box sits beside.
+function resolveRepoRoot(repo) {
+  if (repo === 'bregman-lower-bound') return join(BOX_ROOT, 'bregman');
+  if (repo === 'tlda') return process.env.TLDA_ROOT || join(homedir(), 'work', 'tlda');
+  return join(homedir(), 'work', repo);
+}
 
 // ---------- args ----------
 function parseArgs(argv) {
@@ -170,7 +180,7 @@ if (spec.class === 'tree') {
 
 // ---------- worktree + present-mode context ----------
 const repoRoot = (a['repo-root'] && a['repo-root'] !== true)
-  ? a['repo-root'] : join(process.env.HOME, 'work', spec.repo);
+  ? a['repo-root'] : resolveRepoRoot(spec.repo);
 if (!existsSync(join(repoRoot, '.git'))) die(`repo not found at ${repoRoot} (set --repo-root)`);
 // Tree/multistage pin one spec.commit; replay starts at its first state and re-points per state.
 const BASE_COMMIT = spec.commit || spec.states?.[0]?.commit;
