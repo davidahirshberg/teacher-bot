@@ -1,0 +1,5 @@
+{
+  "rules": [
+    { "tool": "tlda/propose_edit", "requires": ["read-the-object"] }
+  ]
+}
