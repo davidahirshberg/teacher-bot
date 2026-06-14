@@ -8,10 +8,9 @@
 // address by chat. Say "teacher, drill <agent> [with <drill-id>]" and it runs the
 // engine against that subject and chats the report card back.
 //
-// Identity split (one fleet id can't hold two live sockets):
-//   - the RESIDENT holds  fleet:teacher  — who you address; always connected.
-//   - each DRILL RUN drives the subject as  fleet:teacher-run  (the engine's
-//     --teacher-id), so it never collides with the resident's socket.
+// Single identity: every drill (tree / multistage / replay) runs IN-PROCESS over
+// this bot's own fleet:teacher connection, so the whole exchange lands in one
+// readable thread. No spawned subprocess, no separate fleet:teacher-run socket.
 //
 // Run under the tlda managed-bot supervisor (it passes TLDA_BOT_NAME +
 // TLDA_BOT_PIDFILE), or by hand:  TLDA_BOT_NAME=teacher node teacher-bot.mjs
@@ -24,14 +23,14 @@
 //   help                              this list
 
 import { createBot } from '@tlda/bot';
-import { spawn } from 'node:child_process';
-import { readFileSync, existsSync, unlinkSync, mkdtempSync, readdirSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { tmpdir, homedir } from 'node:os';
+import { homedir } from 'node:os';
 // class=replay drills are driven IN-PROCESS over the bot's own fleet:teacher
 // connection (one readable thread) via the shared engine.
 import { runReplayDrill } from './replay-core.mjs';
+import { runTreeDrill, runMultistageDrill } from './drill-core.mjs';
 import { postCard } from '@tlda/client';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -40,7 +39,6 @@ process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'; // self-signed localhost cert fo
 // ---------- identity / config ----------
 const BOT_KEY = (process.env.TLDA_BOT_NAME || 'teacher').toLowerCase();
 const AGENT_ID = 'fleet:' + BOT_KEY;
-const DRIVE_ID = process.env.TLDA_TEACHER_DRIVE_ID || 'fleet:teacher-run';
 const OWNER_ID = 'fleet:skip';
 const TODD_ID = 'fleet:todd';
 // Who may command the bot: Skip + Todd (+ any ids in TLDA_TEACHER_ALLOW).
@@ -62,7 +60,6 @@ const bot = createBot({
 const sendChat = (to, text) => bot.chat(to, text);
 const sendRequest = (msg, timeoutMs) => bot.request(msg, timeoutMs);
 
-const TEACHER_MJS = join(__dirname, 'teacher.mjs');
 // Resolve a drill's source repo: bundled bregman snapshot at <box>/bregman;
 // tlda-code drills pin to the tlda checkout the box sits beside.
 function resolveRepoRoot(repo) {
@@ -95,7 +92,7 @@ let thinkingHook = null;  // (agent-thinking data) => void
 // Send a turn to the subject and resolve with its verbatim reply once it signs off
 // with DONE_MARK. Mirrors teacher.mjs's sender, but over the bot's own connection —
 // so the whole exchange is in teacher's thread.
-function sendAndCapture(targetId, text) {
+function sendAndCapture(targetId, text, context) {
   const sentAt = Date.now();
   return new Promise((resolve, reject) => {
     let done = false, thinking = false, nudges = 0, idleTimer = null, toTimer = null;
@@ -132,7 +129,9 @@ function sendAndCapture(targetId, text) {
       if (thinking) clearIdle(); else armIdle();
     };
     toTimer = setTimeout(() => fail(new Error('turn timeout')), TURN_MS);
-    sendChat(targetId, text);
+    // Send the prompt; carry the viewing ref as metadata (like Skip's own messages)
+    // when the engine supplies one, so the subject gets the structured location.
+    bot.send({ type: 'chat', from: bot.id, to: targetId, message: text, ...(context ? { context } : {}) });
     armIdle();
   });
 }
@@ -255,53 +254,30 @@ function drainQueue() {
   runDrill(job);
 }
 
-function runDrill(job) {
-  // Replay drills run IN-PROCESS so the whole conversation is in teacher's own thread.
-  if (job.entry.spec.class === 'replay') { runDrillReplay(job); return; }
-  // Tree / multistage: spawn the CLI engine under the dedicated driver id.
-  const tmp = join(mkdtempSync(join(tmpdir(), 'teacher-card-')), 'card.json');
-  const args = [TEACHER_MJS, job.entry.path, '--subject', job.subjectId, '--teacher-id', DRIVE_ID, '--save', tmp];
-  const proc = spawn(process.execPath, args, { cwd: __dirname, env: process.env });
-  running = { ...job, proc, startedAt: Date.now(), tmp };
-  let out = '';
-  proc.stdout.on('data', d => { out += d.toString(); });
-  proc.stderr.on('data', d => { out += d.toString(); });
-  sendChat(job.requester, `🎓 Starting **${job.entry.id}** vs **${job.agentName}** — live drill, I'll post the card when it's done.`);
-  proc.on('close', (code) => {
-    const finished = running; running = null;
-    let report;
-    let savedCard = null;
-    try {
-      const saved = JSON.parse(readFileSync(tmp, 'utf8'));
-      savedCard = saved.card;
-      report = formatCard(saved.card, finished);
-    } catch {
-      report = `⚠️ Drill **${finished.entry.id}** vs **${finished.agentName}** produced no card (exit ${code}).\n\n\`\`\`\n${out.trim().slice(-1200) || '(no output)'}\n\`\`\``;
-    }
-    try { unlinkSync(tmp); } catch {}
-    sendChat(finished.requester, report);
-    if (savedCard) emitCard(finished.subjectId, finished.entry.id, savedCard, finished);
-    drainQueue();
-  });
-  proc.on('error', (e) => {
-    const finished = running; running = null;
-    sendChat(finished.requester, `⚠️ Could not launch the drill engine for **${finished.entry.id}**: ${e.message}`);
-    drainQueue();
-  });
-}
-
-// In-process replay drive: the bot itself walks the drill over its own connection,
-// so prompts + answers + card all land in teacher's thread.
-async function runDrillReplay(job) {
+// Every drill class runs IN-PROCESS over the bot's own fleet:teacher connection,
+// so the entire exchange (prompts + the subject's answers + the card) lands in
+// teacher's one readable thread — no spawned subprocess, no fleet:teacher-run.
+async function runDrill(job) {
   running = { ...job, startedAt: Date.now(), inProcess: true };
   sendChat(job.requester, `🎓 Starting **${job.entry.id}** vs **${job.agentName}** — driving it here; the conversation will be in my thread. Card when it's done.`);
-  const repoRoot = resolveRepoRoot(job.entry.spec.repo);
+  const spec = job.entry.spec;
+  const repoRoot = resolveRepoRoot(spec.repo);
   try {
-    const { card } = await runReplayDrill({
-      spec: job.entry.spec, drillId: job.entry.id, repoRoot, doc: job.entry.spec.doc,
-      server: SERVER, token: RW_TOKEN, targetId: job.subjectId,
-      sendAndCapture, sendChat, protocolNote, log,
-    });
+    let card;
+    if (spec.class === 'replay') {
+      ({ card } = await runReplayDrill({
+        spec, drillId: job.entry.id, repoRoot, doc: spec.doc,
+        server: SERVER, token: RW_TOKEN, targetId: job.subjectId,
+        sendAndCapture, sendChat, protocolNote, log,
+      }));
+    } else {
+      const drillText = readFileSync(job.entry.path, 'utf8');
+      const deps = {
+        spec, drillId: job.entry.id, repoRoot, doc: spec.doc, drillText,
+        targetId: job.subjectId, sendAndCapture, sendChat, log,
+      };
+      ({ card } = spec.class === 'multistage' ? await runMultistageDrill(deps) : await runTreeDrill(deps));
+    }
     const finished = running; running = null;
     sendChat(finished.requester, formatCard(card, finished));
     emitCard(finished.subjectId, finished.entry.id, card, finished);
@@ -384,8 +360,10 @@ async function handleCommand(requester, rest) {
   }
   if (/^cancel\b/.test(lc)) {
     if (!running) { sendChat(requester, 'Nothing running to cancel.'); return; }
-    const r = running; try { r.proc.kill('SIGTERM'); } catch {}
-    sendChat(requester, `Cancelling **${r.entry.id}** vs **${r.agentName}**.`);
+    const r = running;
+    // The drill now runs in-process; there's no subprocess to kill. It can't be
+    // hard-stopped mid-turn — it ends when the current turn resolves or times out.
+    sendChat(requester, `**${r.entry.id}** vs **${r.agentName}** is running in-process — I can't hard-stop it mid-turn; it'll end when the current turn finishes or times out.`);
     return;
   }
 
@@ -410,7 +388,7 @@ async function handleCommand(requester, rest) {
 
   const subj = await resolveSubject(parsed.agent);
   if (!subj.live) { sendChat(requester, `No live agent matches "${parsed.agent}" — is it awake?`); return; }
-  if (subj.id === AGENT_ID || subj.id === DRIVE_ID) { sendChat(requester, `I can't drill myself.`); return; }
+  if (subj.id === AGENT_ID) { sendChat(requester, `I can't drill myself.`); return; }
 
   const job = { requester, agentName: parsed.agent, subjectId: subj.id, entry };
   const pos = enqueue(job);
@@ -458,7 +436,6 @@ if (process.argv.includes('--selftest')) {
 }
 
 // ---------- lifecycle ----------
-log(`starting — banks: ${DRILL_DIRS.length}, engine: ${existsSync(TEACHER_MJS) ? 'ok' : 'MISSING'}`);
-if (!existsSync(TEACHER_MJS)) { console.error(`[${BOT_KEY}] teacher.mjs not found at ${TEACHER_MJS}`); process.exit(1); }
+log(`starting — banks: ${DRILL_DIRS.length}, drill engines in-process (tree/multistage/replay)`);
 // @tlda/bot owns the pidfile (singleton), register, reconnect, and signal cleanup.
 bot.start();
