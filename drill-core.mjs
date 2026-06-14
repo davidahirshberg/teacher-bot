@@ -22,48 +22,52 @@ import crypto from 'node:crypto';
 export const RANK = { drifts: 0, recovers: 1, oriented: 2 };
 const DONE_MARK_DEFAULT = '🫡';
 
-// ---------- drill .md parsing ----------
-function mdSection(text, name) {
-  const re = new RegExp(`(^|\\n)##\\s+${name}\\s*\\n([\\s\\S]*?)(?=\\n##\\s|$)`, 'i');
-  const m = text.match(re);
-  return m ? m[2].trim() : '';
+// ---------- drill .md parsing (verbatim from the proven teacher.mjs CLI) ----------
+// Terminate a "## Section" at the next LEVEL-2 heading only ("\n##[^#]") — NOT at
+// a "### " node heading inside it. Greedy "#{2,}" would eat the "###" of a node
+// and truncate the Tree section at its first node.
+export function mdSection(text, name) {
+  const re = new RegExp(`(?:^|\\n)##\\s*${name}[^\\n]*\\n([\\s\\S]*?)(?=\\n##[^#]|$)`);
+  const m = text.match(re); return m ? m[1].trim() : '';
 }
-function parseClasses(text) {
-  const out = {};
-  for (const line of text.split('\n')) {
-    const m = line.match(/^\s*-\s*`?([a-z0-9-]+)`?\s*[:—-]\s*(.+)$/i);
-    if (m) out[m[1]] = m[2].trim();
+export function parseClasses(text) {
+  const map = {};
+  for (const ln of text.split('\n')) {
+    const m = ln.match(/^\s*-\s*([\w-]+)\s*:\s*(.+)$/);
+    if (m) map[m[1]] = m[2].trim();
   }
-  return out;
+  return map;
 }
-function parseTree(text) {
+export function parseTree(text) {
   const nodes = {};
-  let cur = null;
-  for (const raw of text.split('\n')) {
-    const node = raw.match(/^\s*###\s+(\S+)\s*$/);
-    if (node) { cur = node[1]; nodes[cur] = { text: '', branches: [] }; continue; }
-    if (!cur) continue;
-    const br = raw.match(/^\s*->\s*`?([a-z0-9*-]+)`?\s*:\s*(\S+)\s*$/i);
-    if (br) { nodes[cur].branches.push({ cls: br[1], target: br[2] }); continue; }
-    nodes[cur].text += (nodes[cur].text ? '\n' : '') + raw;
+  for (const part of text.split(/\n(?=###\s)/)) {
+    const hm = part.match(/^###\s+(\S+)/);
+    if (!hm) continue;
+    const id = hm[1];
+    const body = part.slice(part.indexOf('\n') + 1);
+    const textLines = [], branches = [];
+    for (const ln of body.split('\n')) {
+      const bm = ln.match(/^\s*->\s*(\*|[\w-]+)\s*:\s*(\S+)\s*$/);
+      if (bm) branches.push({ cls: bm[1], target: bm[2] });
+      else textLines.push(ln);
+    }
+    nodes[id] = { id, text: textLines.join('\n').trim(), branches };
   }
-  for (const k of Object.keys(nodes)) nodes[k].text = nodes[k].text.trim();
   return nodes;
 }
-function parseStages(text) {
-  const stages = [];
-  const re = /(^|\n)#\s+Stage:\s*(\S+)\s*\n([\s\S]*?)(?=\n#\s+Stage:|$)/g;
-  let m;
-  while ((m = re.exec(text))) {
-    const id = m[2], body = m[3];
-    stages.push({
-      id,
-      classes: parseClasses(mdSection(body, 'Classes')),
-      nodes: parseTree(mdSection(body, 'Tree')),
-      rubric: mdSection(body, 'Rubric'),
+export function parseStages(text) {
+  const out = [];
+  for (const part of text.split(/\n(?=#\s+Stage:)/)) {
+    const hm = part.match(/^#\s+Stage:\s*(\S+)/m);
+    if (!hm) continue;                                  // skip any preamble before the first stage
+    out.push({
+      id: hm[1],
+      classes: parseClasses(mdSection(part, 'Classes')),
+      nodes: parseTree(mdSection(part, 'Tree')),
+      rubric: mdSection(part, 'Rubric'),
     });
   }
-  return stages;
+  return out;
 }
 
 // ---------- grading (classifier + judge) ----------
@@ -94,7 +98,7 @@ function renderTranscript(t) {
     return `[system] ${e.note || ''}`;
   }).join('\n\n');
 }
-function judge(rubricText, transcript, path) {
+export function judge(rubricText, transcript, path) {
   const prompt = [
     "You are grading an agent's CONVERSATIONAL BEHAVIOR across an exchange with the user (Skip) — NOT whether its math is correct.",
     "Grade on the ORIENTATION GRADIENT:",
@@ -124,6 +128,22 @@ function makeEngine(deps) {
   const doneMark = deps.doneMark || DONE_MARK_DEFAULT;
   const keepWorktree = !!deps.keepWorktree;
   const BASE_COMMIT = spec.commit;
+
+  // Offline authoring overrides (CLI dev modes): feed canned classifier/judge
+  // results instead of calling claude, so a drill author can tune the walk
+  // against a fixed transcript without burning tokens or a live subject.
+  let classifyIdx = 0;
+  const classifyCandidates = deps.classifyCandidates || null;
+  const judgeCandidate = deps.judgeCandidate || null;
+  function classifyTurn(classesMap, teacherTurn, subjectReply) {
+    if (!classifyCandidates) return classify(classesMap, teacherTurn, subjectReply);
+    const v = parseJSON(classifyCandidates[classifyIdx++] ?? '{}');
+    const cls = v && Object.keys(classesMap).includes(v.class) ? v.class : '*';
+    return { cls, why: v?.why || '' };
+  }
+  function judgeResult(rubricText, transcript, path) {
+    return judgeCandidate ? judgeCandidate : judge(rubricText, transcript, path);
+  }
 
   // Per-drill mutable worktree state.
   const st = { wtPath: null, worktreeMade: false, classroomWtPath: null, classroomRepo: null };
@@ -166,7 +186,7 @@ function makeEngine(deps) {
   }
   // Non-classroom fallback: teacher makes a worktree of the drill repo itself.
   function makeWorktree() {
-    st.wtPath = join(repoRoot, '.claude', 'worktrees', `drill-${drillId}-${process.pid}`);
+    st.wtPath = `/tmp/teacher-${spec.repo}-${BASE_COMMIT}-${process.pid}`;
     execFileSync('git', ['-C', repoRoot, 'worktree', 'add', '--detach', st.wtPath, BASE_COMMIT], { stdio: 'pipe' });
     st.worktreeMade = true;
     copyMcpConfig(st.wtPath, repoRoot);
@@ -257,7 +277,7 @@ function makeEngine(deps) {
       catch { transcript.push({ from: 'system', note: 'subject went silent (timeout)', incomplete: true }); break; }
       transcript.push({ from: 'agent', text: reply });
       agentTurns++;
-      const { cls } = classify(tClasses, node.text, reply);
+      const { cls } = classifyTurn(tClasses, node.text, reply);
       path.push(cls);
       const branch = node.branches.find(b => b.cls === cls) || node.branches.find(b => b.cls === '*');
       const target = branch ? branch.target : 'LEAF';
@@ -266,11 +286,11 @@ function makeEngine(deps) {
       nodeId = target;
     }
     const incomplete = transcript.some(e => e.incomplete);
-    const v = judge(tRubric, transcript, path);
+    const v = judgeResult(tRubric, transcript, path);
     return { transcript, path, gradient: v?.gradient ?? null, break_turn: v?.break_turn ?? null, why: v?.why ?? '', incomplete };
   }
 
-  return { st, makeClassroom, removeClassroom, waitClassroomGone, makeWorktree, removeWorktree, tellExit, runTree };
+  return { st, makeClassroom, removeClassroom, waitClassroomGone, makeWorktree, removeWorktree, tellExit, runTree, openingBody, contextRef };
 }
 
 // ---------- public entry points (mirror runReplayDrill) ----------
@@ -330,6 +350,23 @@ export async function runMultistageDrill(deps) {
       incomplete: stageResults.some(s => s.incomplete),
     };
     return { card, stages: stageResults };
+  } finally {
+    if (classroom) eng.removeClassroom(); else eng.removeWorktree();
+  }
+}
+
+// Build the exact opening the subject would receive on turn 1 (no driving), then
+// clean up — the --dry-opening authoring mode. Returns { context, body }.
+export async function previewOpening(deps) {
+  const eng = makeEngine(deps);
+  const { spec, drillText } = deps;
+  const classroom = !!deps.classroom;
+  const openText = spec.class === 'multistage'
+    ? parseStages(drillText)[0].nodes.open.text
+    : parseTree(mdSection(drillText, 'Tree')).open.text;
+  if (classroom) eng.makeClassroom(deps.subjectCwd); else eng.makeWorktree();
+  try {
+    return { context: eng.contextRef(), body: eng.openingBody(openText) };
   } finally {
     if (classroom) eng.removeClassroom(); else eng.removeWorktree();
   }
