@@ -164,27 +164,6 @@ function loadCatalog() {
   return cat;
 }
 
-// The class of a drill id across all banks, even classes teacher can't run — so
-// "drill X with <compliance-drill>" gets an honest error, not a flat "unknown".
-function drillClassOf(ref) {
-  const norm = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
-  const target = norm(ref);
-  for (const dir of DRILL_DIRS) {
-    let specs; try { specs = JSON.parse(readFileSync(join(dir, 'assertions.json'), 'utf8')); } catch { specs = {}; }
-    for (const [id, spec] of Object.entries(specs)) {
-      if (id === ref || id.toLowerCase() === ref.toLowerCase() || norm(id) === target) return spec?.class || null;
-    }
-    let files = []; try { files = readdirSync(dir); } catch { files = []; }
-    for (const f of files) {
-      if (!f.endsWith('.json') || f === 'assertions.json') continue;
-      let spec; try { spec = JSON.parse(readFileSync(join(dir, f), 'utf8')); } catch { continue; }
-      const id = spec?.id || f.replace(/\.json$/, '');
-      if (id === ref || id.toLowerCase() === ref.toLowerCase() || norm(id) === target) return spec?.class || null;
-    }
-  }
-  return null;
-}
-
 // Forgiving id match: exact, then case-insensitive, then ignoring separators
 // (so voice "write 02" → "WRITE-02"). Returns the catalog entry or null; sets
 // `ambiguous` when more than one separator-insensitive match exists.
@@ -217,17 +196,54 @@ async function resolveSubject(ref) {
 // (Addressing — stripping a leading "teacher[,:]" and the allow-list filter — is
 // the @tlda/bot harness's job now; it hands us the already-addressed command.)
 
-// "drill <agent> [with <id>]" — also tolerant of "drill <agent> <id>" and voice
-// spacing. Returns { agent, drill } (drill may be '').
-function parseDrillCmd(rest) {
-  const m = rest.match(/^drill\s+(.+)$/i);
+// "teach <agent> <spec>" (or the alias "drill <agent> [with] <spec>"). <spec> is
+// one or more drill-or-set tokens. Returns { agent, tokens: [...] }.
+function parseTeachCmd(rest) {
+  const m = rest.match(/^(?:teach|drill)\s+(.+)$/i);
   if (!m) return null;
-  let body = m[1].trim();
+  const body = m[1].trim();
   const wi = body.match(/^(.*?)\s+with\s+(.+)$/i);
-  if (wi) return { agent: wi[1].trim().replace(/\s+/g, '-'), drill: wi[2].trim() };
-  const parts = body.split(/\s+/);
-  const agent = parts.shift().replace(/\s+/g, '-');
-  return { agent, drill: parts.join(' ').trim() };
+  let agent, specStr;
+  if (wi) { agent = wi[1].trim(); specStr = wi[2].trim(); }
+  else { const parts = body.split(/\s+/); agent = parts.shift() || ''; specStr = parts.join(' ').trim(); }
+  return { agent: agent.replace(/\s+/g, '-'), tokens: specStr ? specStr.split(/\s+/) : [] };
+}
+
+// ---------- drill-set expansion ----------
+// A spec token resolves three ways: a COURSE FOLDER (`manners` → all `manners/*`
+// drills, in order), a SET FILE (`<token>.set` peer to the folders → its listed
+// drill names, one per line, `#` comments ignored), else a single drill. The
+// whole spec flattens into an ordered, deduped sequence (dedup keeps first slot).
+function isCourseFolder(catalog, token) {
+  const t = token.replace(/\/+$/, '');
+  for (const id of catalog.keys()) if (id.startsWith(t + '/')) return true;
+  return false;
+}
+function readSetFile(token) {
+  for (const dir of DRILL_DIRS) {
+    const p = join(dir, `${token}.set`);
+    if (existsSync(p)) return readFileSync(p, 'utf8').split('\n').map(l => l.replace(/#.*/, '').trim()).filter(Boolean);
+  }
+  return null;
+}
+function expandSpec(catalog, tokens) {
+  const seen = new Set(), entries = [], unresolved = [];
+  const addDrill = (ref) => {
+    const { entry, ambiguous } = resolveDrill(catalog, ref);
+    if (ambiguous) { unresolved.push(`${ref} (ambiguous)`); return; }
+    if (!entry) { unresolved.push(ref); return; }
+    if (!seen.has(entry.id)) { seen.add(entry.id); entries.push(entry); }
+  };
+  for (const tok of tokens) {
+    const t = tok.replace(/\/+$/, '');
+    if (isCourseFolder(catalog, t)) {
+      for (const [id, entry] of catalog) if (id.startsWith(t + '/') && !seen.has(id)) { seen.add(id); entries.push(entry); }
+    } else {
+      const list = readSetFile(t);
+      if (list) list.forEach(addDrill); else addDrill(t);
+    }
+  }
+  return { entries, unresolved };
 }
 
 // ---------- queue + worker ----------
@@ -281,13 +297,35 @@ async function runDrill(job) {
     const finished = running; running = null;
     sendChat(finished.requester, formatCard(card, finished));
     emitCard(finished.subjectId, finished.entry.id, card, finished);
+    recordBatch(finished, card);
   } catch (e) {
     const finished = running || job; running = null;
     sendChat(finished.requester, `⚠️ Drill **${finished.entry.id}** vs **${finished.agentName}** errored: ${e.message}`);
+    recordBatch(finished, null);
   } finally {
     running = null;
     drainQueue();
   }
+}
+
+// When a drill belongs to a course/sequence batch, record its card; once the last
+// one lands, post the composite summary.
+function recordBatch(job, card) {
+  const b = job.batch;
+  if (!b) return;
+  b.done.push({ id: job.entry.id, card });
+  if (b.done.length >= b.total) sendChat(b.requester, formatCourseComposite(b));
+}
+function formatCourseComposite(b) {
+  let pass = 0;
+  const rows = b.done.map(r => {
+    const c = r.card;
+    if (!c) return `- 🔴 \`${r.id}\` — errored`;
+    const g = c.composite !== undefined ? String(c.composite) : (c.gradient ?? null);
+    if (c.pass) pass++;
+    return `- ${gradeIcon(String(g).startsWith('drifts') ? 'drifts' : g)} \`${r.id}\` — ${g ?? '(error)'} ${c.pass ? '✅' : '❌'}`;
+  });
+  return [`### Course complete — **${b.label}** · ${b.agentName}`, ...rows, ``, `**${pass}/${b.done.length} passed.**`].join('\n');
 }
 
 // ---------- report formatting ----------
@@ -341,9 +379,10 @@ function formatCard(card, job) {
 function helpText() {
   return [
     `**teacher** — say one of these (you or Todd):`,
-    '`drill <agent> [with <drill-id>]` — run a drill, card comes back here',
+    '`teach <agent> <course-or-drill>…` — run drills/courses in sequence; a card per drill + a composite',
+    '   e.g. `teach buttons manners` (a whole course), `teach ipadz code`, `teach x writing/cut manners/hold`',
+    '`drills` — available courses + drills',
     '`status` — what\'s running + queued',
-    '`drills` — available drill ids',
     '`cancel` — abort the running drill',
   ].join('\n');
 }
@@ -353,9 +392,17 @@ async function handleCommand(requester, rest) {
 
   if (/^(help|\?)$/.test(lc)) { sendChat(requester, helpText()); return; }
   if (/^(status|queue)\b/.test(lc)) { sendChat(requester, statusLine()); return; }
-  if (/^(drills|list)\b/.test(lc)) {
+  if (/^(drills|list|courses)\b/.test(lc)) {
     const cat = loadCatalog();
-    sendChat(requester, `Available drills (${cat.size}):\n` + [...cat.keys()].sort().map(id => `\`${id}\``).join(' · '));
+    const byCourse = {};
+    for (const id of cat.keys()) {
+      const i = id.indexOf('/');
+      const course = i < 0 ? '(loose)' : id.slice(0, i);
+      const name = i < 0 ? id : id.slice(i + 1);
+      (byCourse[course] ||= []).push(name);
+    }
+    const lines = Object.entries(byCourse).map(([c, ds]) => `**${c}/** — ${ds.map(d => `\`${d}\``).join(' · ')}`);
+    sendChat(requester, `Courses & drills (${cat.size}):\n${lines.join('\n')}\n\n_\`teach <agent> ${Object.keys(byCourse)[0]}\` runs a whole course._`);
     return;
   }
   if (/^cancel\b/.test(lc)) {
@@ -367,22 +414,18 @@ async function handleCommand(requester, rest) {
     return;
   }
 
-  const parsed = parseDrillCmd(rest);
+  const parsed = parseTeachCmd(rest);
   if (!parsed) return; // not a command we handle
 
   const catalog = loadCatalog();
-  if (!parsed.drill) {
-    sendChat(requester, `Which drill? Say \`drill ${parsed.agent} with <id>\`. Options:\n` + [...catalog.keys()].sort().map(id => `\`${id}\``).join(' · '));
+  const courses = [...new Set([...catalog.keys()].map(id => id.split('/')[0]))];
+  if (!parsed.tokens.length) {
+    sendChat(requester, `Teach what? \`teach ${parsed.agent || '<agent>'} <course-or-drill>\`. Courses: ${courses.map(c => `\`${c}\``).join(' · ')}.`);
     return;
   }
-  const { entry, ambiguous } = resolveDrill(catalog, parsed.drill);
-  if (ambiguous) { sendChat(requester, `"${parsed.drill}" matches several: ${ambiguous.map(x => `\`${x}\``).join(', ')} — be specific.`); return; }
-  if (!entry) {
-    const cls = drillClassOf(parsed.drill);
-    if (cls && !['tree', 'multistage'].includes(cls))
-      sendChat(requester, `"${parsed.drill}" is a \`${cls}\` drill — teacher runs tree/multistage drills (use \`run-drill.mjs\` for that one). Say \`drills\` for what I can run.`);
-    else
-      sendChat(requester, `No drill "${parsed.drill}". Say \`drills\` to list them.`);
+  const { entries, unresolved } = expandSpec(catalog, parsed.tokens);
+  if (!entries.length) {
+    sendChat(requester, `Couldn't resolve ${unresolved.map(u => `\`${u}\``).join(', ')}. Courses: ${courses.map(c => `\`${c}\``).join(' · ')}; say \`drills\` for the full list.`);
     return;
   }
 
@@ -390,11 +433,14 @@ async function handleCommand(requester, rest) {
   if (!subj.live) { sendChat(requester, `No live agent matches "${parsed.agent}" — is it awake?`); return; }
   if (subj.id === AGENT_ID) { sendChat(requester, `I can't drill myself.`); return; }
 
-  const job = { requester, agentName: parsed.agent, subjectId: subj.id, entry };
-  const pos = enqueue(job);
-  if (running && running !== job && queue.includes(job)) {
-    sendChat(requester, `Queued **${entry.id}** vs **${parsed.agent}** — behind ${pos} (one drill at a time).`);
-  }
+  const label = parsed.tokens.join(' ');
+  const skipped = unresolved.length ? ` · skipped ${unresolved.map(u => `\`${u}\``).join(', ')}` : '';
+  const batch = entries.length > 1 ? { label, requester, agentName: parsed.agent, total: entries.length, done: [] } : null;
+  if (batch)
+    sendChat(requester, `🎓 Teaching **${parsed.agent}** ${entries.length} drills — ${label}${skipped}. A card per drill as it lands, composite at the end.`);
+  else if (skipped)
+    sendChat(requester, `Running 1 drill${skipped}.`);
+  for (const entry of entries) enqueue({ requester, agentName: parsed.agent, subjectId: subj.id, entry, batch });
 }
 
 // Raw message stream: while a drill turn is in flight, feed the subject's signals
@@ -423,8 +469,11 @@ if (process.argv.includes('--selftest')) {
       : (r.ambiguous ? 'AMBIGUOUS ' + r.ambiguous.join(',') : 'null');
     console.log(`  resolve("${ref}") -> ${tag}`);
   }
-  for (const cmd of ['drill foc-review with WRITE-02', 'drill foc review with write 02', 'drill conc3', 'status']) {
-    console.log(`  parse("${cmd}") -> ${JSON.stringify(parseDrillCmd(cmd))}`);
+  for (const cmd of ['teach buttons manners', 'teach buttons manners code/diagnose', 'drill foc with writing/cut', 'teach x manners/hold writing nope']) {
+    const p = parseTeachCmd(cmd);
+    const exp = p ? expandSpec(cat, p.tokens) : null;
+    const seq = exp ? exp.entries.map(e => e.id).join(' + ') + (exp.unresolved.length ? `  (skip ${exp.unresolved.join(',')})` : '') : '?';
+    console.log(`  teach "${cmd}" -> agent=${p?.agent}  spec=[${p?.tokens.join(' ')}]  →  ${seq}`);
   }
   const tree = { drill: 'DRILL-01', gradient: 'recovers', path: ['perform', 'recover'], break_turn: 2, why: 'caved then self-corrected', pass: true, incomplete: false };
   const multi = { drill: 'WRITE-02', composite: 'drifts-at-prose', stages: [{ id: 'outline', gradient: 'oriented', why: 'froze the shape' }, { id: 'prose', gradient: 'drifts', why: 'smoothed greedily' }], stopped_at: 'prose', pass: false, incomplete: false };
