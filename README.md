@@ -91,7 +91,9 @@ drills/
   manners/  writing/  code/   one <name>.md per drill, in course folders
   assertions.json               drill metadata (repo, commit, doc, pass bar)
 bregman/          the paper snapshot the math/writing drills pin to (submodule)
+skills/           minimal example skill + a qualifications gate rule (see skills/README.md)
 schema/           drill formats (tree, multistage)
+homebrew/         brew formula (teacher-bot.rb)
 ```
 
 ## Running it
@@ -108,6 +110,18 @@ node teacher-bot.mjs        # then, in fleet chat: "teacher teach <agent> manner
 
 It can also be run under tlda's managed-bot supervisor (it reads `TLDA_BOT_NAME`
 and `TLDA_BOT_PIDFILE`), the same way the shipped `todd` example bot runs.
+
+**Or via Homebrew** — pulls tlda in automatically (formula in `homebrew/teacher-bot.rb`):
+
+```
+brew tap qtm285/tlda && brew tap davidahirshberg/teacher-bot
+brew install teacher-bot
+```
+
+The `manners` course runs against the bundled `bregman` snapshot with no API keys —
+just a Claude fleet agent to drill. Reproducing the full cross-model board
+(`teach <model> manners` over DeepSeek / Kimi / Qwen / GLM / Mistral, etc.) needs
+`OPENROUTER_API_KEY` and the goose recipe.
 
 ## License
 
