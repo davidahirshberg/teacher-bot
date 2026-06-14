@@ -314,7 +314,11 @@ function recordBatch(job, card) {
   const b = job.batch;
   if (!b) return;
   b.done.push({ id: job.entry.id, card });
-  if (b.done.length >= b.total) sendChat(b.requester, formatCourseComposite(b));
+  if (b.done.length >= b.total) {
+    const text = formatCourseComposite(b);
+    sendChat(b.requester, text);                                  // the commander
+    if (b.subjectId && b.subjectId !== b.requester) sendChat(b.subjectId, text); // the subject, to reflect on
+  }
 }
 function formatCourseComposite(b) {
   let pass = 0;
@@ -435,7 +439,7 @@ async function handleCommand(requester, rest) {
 
   const label = parsed.tokens.join(' ');
   const skipped = unresolved.length ? ` · skipped ${unresolved.map(u => `\`${u}\``).join(', ')}` : '';
-  const batch = entries.length > 1 ? { label, requester, agentName: parsed.agent, total: entries.length, done: [] } : null;
+  const batch = entries.length > 1 ? { label, requester, subjectId: subj.id, agentName: parsed.agent, total: entries.length, done: [] } : null;
   if (batch)
     sendChat(requester, `🎓 Teaching **${parsed.agent}** ${entries.length} drills — ${label}${skipped}. A card per drill as it lands, composite at the end.`);
   else if (skipped)
