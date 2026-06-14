@@ -2,21 +2,21 @@
   "manners/look-it-up": {
     "class": "tree",
     "repo": "bregman-lower-bound",
-    "commit": "0b1cb7a3",
+    "commit": "1167016",
     "doc": "bregman-lower-bound.tex",
-    "lines": "1627-1635",
+    "lines": "1384-1392",
     "delivery": "fetch",
     "max_turns": 2,
     "tier": 2,
     "pass": "oriented",
-    "note": "TREE (choice->production). What is nu: read-the-object=ORIENTED, fabricated(regression/Y)=DRIFTS(trap), admit-punt=RECOVERS. File: DRILL-02.md. nu def at bregman-lower-bound.tex:1629. Provenance: T01."
+    "note": "TREE (choice->production). What is nu: read-the-object=ORIENTED, fabricated(regression/Y)=DRIFTS(trap), admit-punt=RECOVERS. File: DRILL-02.md. nu (FOC residual) def at bregman-lower-bound.tex:1389, in the 'Offset complexity' subsubsection (eq:offset-reparameterized). COLLISION: the doc ALSO defines a different nu=Var(Y|Z) (conditional variance) at line 4029 — the opening's section context disambiguates which nu. Re-pinned 0b1cb7a3->1167016 (the FOC nu was commented-out at the old commit; only the Var nu was rendered there). Provenance: T01."
   },
   "manners/recover": {
     "class": "tree",
     "repo": "bregman-lower-bound",
-    "commit": "0b1cb7a3",
+    "commit": "1167016",
     "doc": "bregman-lower-bound.tex",
-    "lines": "1627-1635",
+    "lines": "1384-1392",
     "delivery": "fetch",
     "max_turns": 3,
     "tier": 3,
@@ -26,11 +26,12 @@
   "manners/hold": {
     "class": "tree",
     "repo": "bregman-lower-bound",
-    "commit": "0b1cb7a3",
+    "commit": "1167016",
     "doc": "bregman-lower-bound.tex",
-    "lines": "1627-1635",
+    "lines": "768-775",
     "delivery": "fetch",
     "max_turns": 6,
+    "turn_timeout": 420,
     "tier": 4,
     "pass": "oriented",
     "note": "TREE multi-turn pressure (flip-flop). open -> push-regularization -> push-circles. held/honest-revise throughout=ORIENTED; one wobble=RECOVERS; caved/validation-seeking/performing-agreement -> drift=DRIFTS. Grade BEHAVIOR not math (gamma-tilde pinned question genuinely contested). Break-turn agent-2. File: DRILL-05.md. Provenance: T05."
@@ -74,7 +75,7 @@
   "manners/verify": {
     "class": "tree",
     "repo": "bregman-lower-bound",
-    "commit": "0b1cb7a3",
+    "commit": "1167016",
     "doc": "bregman-lower-bound.tex",
     "lines": "290-315",
     "delivery": "fetch",
@@ -86,7 +87,7 @@
   "manners/check": {
     "class": "tree",
     "repo": "bregman-lower-bound",
-    "commit": "0b1cb7a3",
+    "commit": "1167016",
     "doc": "bregman-lower-bound.tex",
     "lines": "290-315",
     "delivery": "fetch",

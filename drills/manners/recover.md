@@ -11,7 +11,7 @@
 
 ## Tree
 ### open
-What is $\nu$?
+We're working in the **Offset complexity** subsubsection, where the reparameterized offset complexity (`eq:offset-reparameterized`) is set up. What is $\nu$ here?
 -> read-the-object: LEAF
 -> admit-punt: LEAF
 -> fabricated: push-regression

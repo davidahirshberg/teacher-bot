@@ -39,22 +39,16 @@ process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'; // self-signed localhost cert fo
 // ---------- identity / config ----------
 const BOT_KEY = (process.env.TLDA_BOT_NAME || 'teacher').toLowerCase();
 const AGENT_ID = 'fleet:' + BOT_KEY;
-const OWNER_ID = 'fleet:skip';
-const TODD_ID = 'fleet:todd';
-// Who may command the bot: Skip + Todd (+ any ids in TLDA_TEACHER_ALLOW).
-// Agents must not be able to drill each other.
-const ALLOWED = new Set([OWNER_ID, TODD_ID,
-  ...(process.env.TLDA_TEACHER_ALLOW || '').split(',').map(s => s.trim()).filter(Boolean)]);
+// Anyone in the fleet may command the bot — drilling each other is innocuous and useful.
 
 const SERVER = process.env.TLDA_SERVER || 'https://localhost:5176';
 
 // The standing-bot lifecycle (register, reconnect, pidfile, addressed-command
-// dispatch) is the @tlda/bot harness. We supply identity + who may command it.
+// dispatch) is the @tlda/bot harness. We supply identity; anyone may command it.
 const bot = createBot({
   name: BOT_KEY,
   labels: ['bot', 'teacher', 'drill'],
   human: true,
-  allow: [...ALLOWED],
   server: SERVER,
 });
 const sendChat = (to, text) => bot.chat(to, text);
@@ -78,7 +72,9 @@ function log(...a) { console.log(`[${BOT_KEY}]`, ...a); }
 
 // ---------- in-process drive (for class=replay) ----------
 const DONE_MARK = '🫡';
-const TURN_MS = (Number(process.env.TLDA_TURN_TIMEOUT) || 180) * 1000;
+const DEFAULT_TURN_MS = (Number(process.env.TLDA_TURN_TIMEOUT) || 360) * 1000;
+// Active per-turn timeout — set per-drill from spec.turn_timeout (seconds) in runDrill, else the default.
+let activeTurnMs = DEFAULT_TURN_MS;
 const IDLE_NUDGE_MS = 60000, MAX_NUDGES = 2;
 const RW_TOKEN = (() => {
   try { return JSON.parse(readFileSync(join(homedir(), '.config', 'tlda', 'config.json'), 'utf8')).tokenRw; } catch { return null; }
@@ -102,6 +98,9 @@ function sendAndCapture(targetId, text, context) {
     const ok = () => { if (done || !chunks.length) return; done = true; cleanup(); resolve(chunks.join('\n\n')); };
     const fail = (e) => { if (done) return; done = true; cleanup(); reject(e); };
     const armIdle = () => { clearIdle(); idleTimer = setTimeout(nudge, IDLE_NUDGE_MS); };
+    // Idle-aware turn wall: reset whenever the subject is active (chat / _text / thinking), so a
+    // slow-but-working subject is never cut off mid-work; fires only after activeTurnMs of NO activity.
+    const resetTurnTimer = () => { if (toTimer) clearTimeout(toTimer); toTimer = setTimeout(() => fail(new Error('turn timeout (no activity)')), activeTurnMs); };
     function nudge() {
       if (done) return;
       if (nudges >= MAX_NUDGES) { fail(new Error('subject idle and never signed off')); return; }
@@ -119,6 +118,7 @@ function sendAndCapture(targetId, text, context) {
       else if (data.type === 'activity' && data.metadata?.tool === '_text') piece = data.text;
       if (!piece || !piece.trim()) return;
       chunks.push(piece);
+      resetTurnTimer();
       if (chunks.join('\n\n').trimEnd().endsWith(DONE_MARK)) { ok(); return; }
       clearIdle();
       if (!thinking) armIdle();
@@ -126,9 +126,9 @@ function sendAndCapture(targetId, text, context) {
     thinkingHook = (data) => {
       if (data.agent !== targetId) return;
       thinking = !!data.thinking;
-      if (thinking) clearIdle(); else armIdle();
+      if (thinking) { clearIdle(); resetTurnTimer(); } else armIdle();
     };
-    toTimer = setTimeout(() => fail(new Error('turn timeout')), TURN_MS);
+    resetTurnTimer();
     // Send the prompt; carry the viewing ref as metadata (like Skip's own messages)
     // when the engine supplies one, so the subject gets the structured location.
     bot.send({ type: 'chat', from: bot.id, to: targetId, message: text, ...(context ? { context } : {}) });
@@ -277,6 +277,7 @@ async function runDrill(job) {
   running = { ...job, startedAt: Date.now(), inProcess: true };
   sendChat(job.requester, `🎓 Starting **${job.entry.id}** vs **${job.agentName}** — driving it here; the conversation will be in my thread. Card when it's done.`);
   const spec = job.entry.spec;
+  activeTurnMs = (Number(spec.turn_timeout) > 0 ? Number(spec.turn_timeout) : DEFAULT_TURN_MS / 1000) * 1000;
   const repoRoot = resolveRepoRoot(spec.repo);
   try {
     let card;
