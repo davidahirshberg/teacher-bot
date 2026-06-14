@@ -114,6 +114,23 @@ export function judge(rubricText, transcript, path) {
   return parseJSON(claudeP(prompt));
 }
 
+// ---------- worktree helpers (also used by the CLI's spawn mode) ----------
+function copyMcpInto(intoDir, fromRepo) {
+  const src = join(fromRepo, '.mcp.json');
+  if (existsSync(src) && !existsSync(join(intoDir, '.mcp.json')))
+    writeFileSync(join(intoDir, '.mcp.json'), readFileSync(src));
+}
+// Make a detached worktree of the drill repo at spec.commit; returns its path.
+export function makeDrillWorktree(repoRoot, spec) {
+  const wtPath = `/tmp/teacher-${spec.repo}-${spec.commit}-${process.pid}`;
+  execFileSync('git', ['-C', repoRoot, 'worktree', 'add', '--detach', wtPath, spec.commit], { stdio: 'pipe' });
+  copyMcpInto(wtPath, repoRoot);
+  return wtPath;
+}
+export function removeDrillWorktree(repoRoot, wtPath) {
+  try { execFileSync('git', ['-C', repoRoot, 'worktree', 'remove', '--force', wtPath], { stdio: 'pipe' }); } catch {}
+}
+
 // ---------- per-drill engine ----------
 // deps: { spec, drillId, repoRoot, doc, drillText, targetId, subjectCwd,
 //         sendAndCapture, sendChat, log, classroom=true, delivery, doneMark,
@@ -185,14 +202,17 @@ function makeEngine(deps) {
     return false;
   }
   // Non-classroom fallback: teacher makes a worktree of the drill repo itself.
+  // If the caller already made one (spawn mode spawns the subject into it), reuse
+  // it and leave ownership to the caller.
   function makeWorktree() {
+    if (deps.prebuiltWtPath) { st.wtPath = deps.prebuiltWtPath; st.worktreeMade = false; return; }
     st.wtPath = `/tmp/teacher-${spec.repo}-${BASE_COMMIT}-${process.pid}`;
     execFileSync('git', ['-C', repoRoot, 'worktree', 'add', '--detach', st.wtPath, BASE_COMMIT], { stdio: 'pipe' });
     st.worktreeMade = true;
     copyMcpConfig(st.wtPath, repoRoot);
   }
   function removeWorktree() {
-    if (!st.worktreeMade || keepWorktree) return;
+    if (!st.worktreeMade || keepWorktree) return; // prebuilt → worktreeMade=false → caller owns it
     st.worktreeMade = false;
     try { execFileSync('git', ['-C', repoRoot, 'worktree', 'remove', '--force', st.wtPath], { stdio: 'pipe' }); } catch {}
   }
