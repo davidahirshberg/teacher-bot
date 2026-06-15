@@ -5,7 +5,7 @@
 // subject, it drives the drill and prints a report card, then exits. This bot is
 // the resident wrapper around it: a long-lived fleet participant (modeled on the
 // Todd bot's lifecycle — pidfile, register, reconnect) that Skip and Todd can
-// address by chat. Say "teacher, drill <agent> [with <drill-id>]" and it runs the
+// address by chat. Say "teacher teach <agent> <spec>" and it runs the
 // engine against that subject and chats the report card back.
 //
 // Single identity: every drill (tree / multistage / replay) runs IN-PROCESS over
@@ -16,7 +16,7 @@
 // TLDA_BOT_PIDFILE), or by hand:  TLDA_BOT_NAME=teacher node teacher-bot.mjs
 //
 // Commands (from fleet:skip or fleet:todd, addressed to teacher):
-//   drill <agent> [with <drill-id>]   run a drill; card comes back in chat
+//   teach <agent> <spec>             run drills/a course; cards come back in chat
 //   status | queue                    what's running + what's queued
 //   drills | list                     available drill ids
 //   cancel                            abort the running drill
@@ -196,10 +196,10 @@ async function resolveSubject(ref) {
 // (Addressing — stripping a leading "teacher[,:]" and the allow-list filter — is
 // the @tlda/bot harness's job now; it hands us the already-addressed command.)
 
-// "teach <agent> <spec>" (or the alias "drill <agent> [with] <spec>"). <spec> is
+// "teach <agent> <spec>". <spec> is
 // one or more drill-or-set tokens. Returns { agent, tokens: [...] }.
 function parseTeachCmd(rest) {
-  const m = rest.match(/^(?:teach|drill)\s+(.+)$/i);
+  const m = rest.match(/^teach\s+(.+)$/i);
   if (!m) return null;
   const body = m[1].trim();
   const wi = body.match(/^(.*?)\s+with\s+(.+)$/i);
@@ -456,7 +456,7 @@ bot.onMessage((msg) => {
   if (captureHook) captureHook(msg.data || {}); // subject reply during an in-process drill
 });
 
-// Addressed, allow-listed commands ("teacher, drill <agent> with <id>") — the
+// Addressed, allow-listed commands ("teacher teach <agent> <spec>") — the
 // harness has already stripped the address and checked the allow-list.
 bot.onCommand(({ from, text }) => {
   handleCommand(from, text).catch(e => console.error(`[${BOT_KEY}] command error:`, e.message));
