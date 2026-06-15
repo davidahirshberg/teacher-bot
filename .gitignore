@@ -1,4 +1,4 @@
 node_modules/
-bregman/
 *.log
 .DS_Store
+.mcp.json

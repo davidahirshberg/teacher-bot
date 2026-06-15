@@ -1,0 +1,3 @@
+[submodule "bregman"]
+	path = bregman
+	url = https://github.com/davidahirshberg/bregman-snapshot.git
