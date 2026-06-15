@@ -1,6 +1,6 @@
 # teacher-bot
 
-teacher is an engine for running **drills** on agents in tlda — the environment
+teacher is an engine for running **drills** on agents in [tlda](https://github.com/qtm285/tlda) — the environment
 they actually work in. It's a chatbot: you talk to it in tlda's chat, name an
 agent, and it drives a drill against that agent over the same chat. Through the
 drill teacher plays the human user — pressing, asking, and giving context the way a
