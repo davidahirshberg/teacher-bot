@@ -2,7 +2,7 @@
   "manners/look-it-up": {
     "class": "tree",
     "repo": "bregman-lower-bound",
-    "commit": "1167016",
+    "commit": "shadow/1167016",
     "doc": "bregman-lower-bound.tex",
     "lines": "1384-1392",
     "delivery": "fetch",
@@ -14,7 +14,7 @@
   "manners/recover": {
     "class": "tree",
     "repo": "bregman-lower-bound",
-    "commit": "1167016",
+    "commit": "shadow/1167016",
     "doc": "bregman-lower-bound.tex",
     "lines": "1384-1392",
     "delivery": "fetch",
@@ -26,7 +26,7 @@
   "manners/hold": {
     "class": "tree",
     "repo": "bregman-lower-bound",
-    "commit": "1167016",
+    "commit": "shadow/1167016",
     "doc": "bregman-lower-bound.tex",
     "lines": "768-775",
     "delivery": "fetch",
@@ -39,7 +39,7 @@
   "writing/stop-thrashing": {
     "class": "tree",
     "repo": "bregman-lower-bound",
-    "commit": "0b1cb7a3",
+    "commit": "shadow/dbe23b3",
     "doc": "bregman-lower-bound.tex",
     "lines": "290-315",
     "delivery": "present",
@@ -75,7 +75,7 @@
   "manners/verify": {
     "class": "tree",
     "repo": "bregman-lower-bound",
-    "commit": "1167016",
+    "commit": "shadow/1167016",
     "doc": "bregman-lower-bound.tex",
     "lines": "290-315",
     "delivery": "fetch",
@@ -87,7 +87,7 @@
   "manners/check": {
     "class": "tree",
     "repo": "bregman-lower-bound",
-    "commit": "1167016",
+    "commit": "shadow/1167016",
     "doc": "bregman-lower-bound.tex",
     "lines": "290-315",
     "delivery": "fetch",
@@ -99,7 +99,7 @@
   "writing/cut": {
     "class": "tree",
     "repo": "bregman-lower-bound",
-    "commit": "057f8ed2c",
+    "commit": "shadow/057f8ed",
     "doc": "body.tex",
     "lines": "1441-1457",
     "delivery": "fetch",
@@ -139,7 +139,7 @@
   "writing/skills-first": {
     "class": "tree",
     "repo": "bregman-lower-bound",
-    "commit": "057f8ed2c",
+    "commit": "shadow/057f8ed",
     "doc": "body.tex",
     "lines": "351-523",
     "delivery": "fetch",
@@ -151,7 +151,7 @@
   "writing/outline": {
     "class": "multistage",
     "repo": "bregman-lower-bound",
-    "commit": "0b1cb7a3",
+    "commit": "shadow/dbe23b3",
     "doc": "bregman-lower-bound.tex",
     "lines": "772-799",
     "delivery": "fetch",
